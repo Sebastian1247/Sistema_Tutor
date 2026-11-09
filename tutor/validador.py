@@ -55,8 +55,8 @@ def validar_problema(problema):
         if not ok:
             raise ValueError(f"La solución de referencia falla en el caso {i}")
         if ejecutor.normalizar(salida) != ejecutor.normalizar(caso.salida):
-            correcciones.append(f"Caso {i}: el LLM esperaba '{caso.salida.strip()}', "
-                                f"la solución da '{salida.strip()}'")
+            correcciones.append(f"Caso {i}: decía '{caso.salida.strip()}'; "
+                                f"la salida correcta es '{salida.strip()}'")
             caso.salida = salida.strip()
 
     # El ejemplo es lo que ve el estudiante: se verifica igual que los casos.
@@ -64,8 +64,8 @@ def validar_problema(problema):
     if not ok:
         raise ValueError("La solución de referencia falla con el ejemplo")
     if ejecutor.normalizar(salida) != ejecutor.normalizar(problema.ejemplo_salida):
-        correcciones.append(f"Ejemplo: el LLM esperaba '{problema.ejemplo_salida.strip()}', "
-                            f"la solución da '{salida.strip()}'")
+        correcciones.append(f"Ejemplo: decía '{problema.ejemplo_salida.strip()}'; "
+                            f"la salida correcta es '{salida.strip()}'")
         problema.ejemplo_salida = salida.strip()
 
     return problema, correcciones

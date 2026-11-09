@@ -150,7 +150,7 @@ def tabla_fuzzificacion(t, e, a):
     filas = []
     for variable, valor in [(tiempo, t), (errores, e), (ayudas, a)]:
         for termino, grado in fuzzificar(variable, valor).items():
-            filas.append({"variable": variable.label, "valor": valor,
+            filas.append({"variable": variable.label, "valor": round(valor, 2),
                           "término": termino, "grado": round(grado, 3)})
     return filas
 
@@ -191,6 +191,40 @@ def zonas_nivel():
             for nombre, termino in nivel.terms.items()}
 
 
+# --- Puntaje que ve el estudiante ---
+#
+# Con defuzzificación por centroide la salida nunca llega a los extremos del
+# universo (compresión del centroide): el máximo posible es el centroide del
+# término "avanzado" completo (8.44) y el mínimo el de "novato" (1.56). Para que
+# un desempeño perfecto se vea como 10, el puntaje reescala ese rango a 0-10.
+# Sólo cambia lo que se muestra: el nivel sigue saliendo del centroide original.
+
+CENTROIDE_MINIMO = float(fuzz.defuzz(nivel.universe, nivel["novato"].mf, "centroid"))
+CENTROIDE_MAXIMO = float(fuzz.defuzz(nivel.universe, nivel["avanzado"].mf, "centroid"))
+
+
+def puntaje(valor):
+    """Convierte el centroide (entre 1.56 y 8.44) en un puntaje de 0 a 10.
+
+    Args:
+        valor: Salida nítida de ``inferir``.
+
+    Returns:
+        Puntaje entre 0 y 10, sólo para mostrarlo al estudiante.
+    """
+    escalado = (valor - CENTROIDE_MINIMO) / (CENTROIDE_MAXIMO - CENTROIDE_MINIMO) * 10
+    return float(np.clip(escalado, 0, 10))
+
+
+def zonas_puntaje():
+    """Regresa las zonas de cada nivel en la escala del puntaje (0 a 10).
+
+    Returns:
+        Diccionario ``{nivel: (inicio, fin)}``.
+    """
+    return {nombre: (puntaje(a), puntaje(b)) for nombre, (a, b) in zonas_nivel().items()}
+
+
 def figura_salida(t, e, a):
     """Dibuja el conjunto agregado de la salida y el centroide.
 
@@ -204,4 +238,8 @@ def figura_salida(t, e, a):
         # scikit-fuzzy llama a fig.show(), que avisa cuando el backend no tiene ventanas.
         warnings.filterwarnings("ignore", message=".*non-interactive.*")
         nivel.view(sim=simulacion)
-    return plt.gcf()
+    figura = plt.gcf()
+    eje = figura.axes[0]  # scikit-fuzzy rotula los ejes en inglés
+    eje.set_ylabel("Grado de pertenencia")
+    eje.set_xlabel("Nivel")
+    return figura

@@ -46,7 +46,11 @@ def _badge_nivel(nivel):
 # --- Barra lateral y encabezado ---
 
 def barra_lateral():
-    """Dibuja la barra lateral: nivel, ayuda, historial resumido y créditos."""
+    """Dibuja la barra lateral: nivel, métricas, ayuda, historial resumido y créditos.
+
+    Las métricas van aquí y no arriba del problema porque la barra lateral siempre
+    está a la vista y así el área principal cabe en la pantalla sin desplazarse.
+    """
     with st.sidebar:
         st.subheader("Tu nivel")
         _badge_nivel(st.session_state.nivel)
@@ -57,6 +61,9 @@ def barra_lateral():
             st.caption(f":warning: Lo elegiste manualmente; el sistema sugería **{sugerido}**.")
         with st.expander("Cambiar nivel manualmente"):
             st.selectbox("Nivel del siguiente problema", config.NIVELES, key="nivel")
+
+        st.subheader("Este problema")
+        metricas()
 
         with st.expander(":question: ¿Cómo funciona?"):
             st.markdown(COMO_FUNCIONA)
@@ -75,15 +82,16 @@ def barra_lateral():
 
 @st.fragment(run_every=1)
 def metricas():
-    """Dibuja tiempo, errores y ayudas; se redibuja sola cada segundo."""
-    m1, m2, m3 = st.columns(3)
-    m1.metric(":hourglass_flowing_sand: Tiempo", f"{controlador.minutos_transcurridos():.1f} min",
+    """Dibuja tiempo, errores y ayudas en la barra lateral; se redibuja sola cada segundo."""
+    st.metric(":hourglass_flowing_sand: Tiempo", f"{controlador.minutos_transcurridos():.1f} min",
               border=True, help="Corre desde que aparece el problema hasta que lo entregas "
                                 "correctamente o te rindes.")
-    m2.metric(":x: Errores", st.session_state.errores, border=True,
-              help="Suma 1 cada compilación o ejecución con error y cada entrega incorrecta.")
-    m3.metric(":bulb: Ayudas", st.session_state.ayudas, border=True,
-              help="Suma 1 cada pregunta que el tutor responde.")
+    m_errores, m_ayudas = st.columns(2)  # la barra es angosta: dos por fila
+    m_errores.metric(":x: Errores", st.session_state.errores, border=True,
+                     help="Suma 1 cada compilación o ejecución con error y cada entrega "
+                          "incorrecta.")
+    m_ayudas.metric(":bulb: Ayudas", st.session_state.ayudas, border=True,
+                    help="Suma 1 cada pregunta que el tutor responde.")
 
 
 # --- Generación del problema y resultado (arriba, donde mira el estudiante) ---
@@ -126,9 +134,9 @@ def resultado():
         c1, c2 = st.columns([3, 1], vertical_alignment="center")
         with c1:
             st.markdown(sesion.explicar_resultado(r, st.session_state.nivel_problema))
-            st.progress(r.valor / 10, text=f"Tu puntaje: {r.valor:.2f} de 10")
-            st.caption(" · ".join(f"{nombre} {a:.0f}–{b:.0f}"
-                                  for nombre, (a, b) in difuso.zonas_nivel().items())
+            st.progress(r.puntaje / 10, text=f"Tu puntaje: {r.puntaje:.1f} de 10")
+            st.caption(" · ".join(f"{nombre} de {a:.0f} a {b:.0f}"
+                                  for nombre, (a, b) in difuso.zonas_puntaje().items())
                        + " (las zonas se traslapan)")
         with c2:
             st.button(":arrow_right: Siguiente problema", type="primary", width="stretch",
@@ -152,6 +160,10 @@ def resultado():
                          hide_index=True)
             st.markdown("**3 y 4. Agregación** (máximo de los conjuntos recortados) y "
                         f"**defuzzificación** por centroide = {r.valor:.2f}: ver la gráfica.")
+            st.caption(f"El centroide sólo puede ir de {difuso.CENTROIDE_MINIMO:.2f} a "
+                       f"{difuso.CENTROIDE_MAXIMO:.2f}; tu puntaje de arriba es ese mismo valor "
+                       f"en una escala de 0 a 10 ({r.puntaje:.1f}). El nivel se decide con el "
+                       "centroide.")
 
 
 # --- Columna izquierda: problema y tutor ---
@@ -178,11 +190,17 @@ def problema_y_tutor(p, bloqueado):
     with pestana_problema:
         _problema(p)
     with pestana_tutor:
+        # Lo esencial del enunciado también aquí, para no cambiar de pestaña al leer una pista.
+        st.caption(f"**{p.titulo}** · Entrada: {p.formato_entrada} · Salida: {p.formato_salida}")
         _chat(bloqueado)
 
 
 def _problema(p):
-    """Dibuja el enunciado, los ejemplos y las correcciones del validador."""
+    """Dibuja el enunciado y los ejemplos.
+
+    Las correcciones del validador no se muestran: los casos ya llegan corregidos y
+    avisarlo sólo le restaría confianza al estudiante.
+    """
     st.subheader(p.titulo)
     _badge_nivel(st.session_state.nivel_problema)
     st.markdown(p.descripcion)
@@ -193,11 +211,6 @@ def _problema(p):
     e1.code(p.ejemplo_entrada or "(ninguna)", language="text")
     e2.markdown("**Ejemplo de salida**")
     e2.code(p.ejemplo_salida, language="text")
-    if st.session_state.correcciones:  # transparencia: qué corrigió el validador
-        with st.expander(f":warning: El validador corrigió {len(st.session_state.correcciones)} "
-                         "salida(s) generadas por el LLM"):
-            for correccion in st.session_state.correcciones:
-                st.caption(correccion)
 
 
 def _chat(bloqueado):
@@ -238,7 +251,7 @@ def editor_y_consola(p, bloqueado):
         value=p.codigo_inicial if p else "# Escribe tu solución aquí\n",
         language="python",
         theme="monokai",
-        height=300,
+        height=250,
         tab_size=4,
         auto_update=True,
         readonly=st.session_state.terminado,  # no se edita un problema terminado

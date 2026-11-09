@@ -113,7 +113,7 @@ def test_fila_del_historial():
     assert fila["resuelto"] == "sí"
     assert fila["tiempo (min)"] == 10.0
     assert set(fila) == {"problema", "nivel", "resuelto", "tiempo (min)", "errores", "ayudas",
-                         "salida difusa", "recomendado", "siguiente"}
+                         "puntaje (0-10)", "recomendado", "siguiente"}
 
 
 # --- la decisión SIEMPRE sale de la inferencia Mamdani ---
@@ -148,7 +148,14 @@ def test_explicacion_al_subir_de_nivel():
     assert texto.startswith("**Subes a intermedio.**")
     assert "tiempo corto" in texto and "4 errores (algunos)" in texto and "1 ayuda (pocas)" in texto
     assert "un escalón" in texto                  # recomendó avanzado, sube sólo a intermedio
-    assert f"{r.valor:.1f} de 10" in texto        # el puntaje es el de la inferencia
+    assert f"{r.puntaje:.1f} de 10" in texto      # el puntaje sale de la inferencia
+
+
+def test_explicacion_con_una_sola_regla_activa():
+    # 3 min, 0 errores y 0 ayudas sólo activan R1 (corto, pocos, pocas)
+    texto = sesion.explicar_resultado(sesion.evaluar_desempeno(True, 3, 0, 0, "novato"), "novato")
+    assert "La única regla activa" in texto and "Con esa regla" in texto
+    assert "las 1 reglas" not in texto
 
 
 def test_explicacion_al_rendirse():

@@ -56,6 +56,15 @@ def test_reglas_activadas_del_ejemplo_a_mano():
     assert [r["fuerza"] for r in activas] == sorted(fuerzas.values(), reverse=True)
 
 
+def test_puntaje_reescala_el_centroide_de_0_a_10():
+    # Compresión del centroide: la salida sólo va de 1.56 a 8.44
+    assert difuso.CENTROIDE_MINIMO == pytest.approx(1.56, abs=0.01)
+    assert difuso.CENTROIDE_MAXIMO == pytest.approx(8.44, abs=0.01)
+    assert difuso.puntaje(difuso.inferir(0, 0, 0)[0]) == pytest.approx(10, abs=0.01)
+    assert difuso.puntaje(difuso.inferir(60, 15, 10)[0]) == pytest.approx(0, abs=0.01)
+    assert difuso.puntaje(6.74) == pytest.approx(7.53, abs=0.01)
+
+
 def test_tabla_fuzzificacion_tiene_una_fila_por_termino():
     filas = difuso.tabla_fuzzificacion(10, 4, 1.5)
     assert len(filas) == 9

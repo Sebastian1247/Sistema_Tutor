@@ -191,6 +191,7 @@ def evaluar_desempeno(resuelto, minutos, errores, ayudas, nivel_problema):
         resuelto=resuelto, tiempo=tiempo, errores=errores, ayudas=ayudas,
         valor=valor, recomendado=recomendado,
         siguiente=siguiente_nivel(nivel_problema, recomendado),
+        puntaje=difuso.puntaje(valor),
     )
 
 
@@ -237,14 +238,17 @@ def explicar_resultado(resultado, nivel_problema):
     activas = difuso.reglas_activadas(t, e, a)
     if activas:
         regla = activas[0]  # la de mayor fuerza
-        frases.append(f"La regla que más pesó: tiempo {regla['SI tiempo es']}, "
-                      f"{regla['Y errores son']} errores y {regla['Y ayudas son']} ayudas "
-                      f"→ {regla['ENTONCES nivel es']}.")
+        titulo = "La única regla activa" if len(activas) == 1 else "La regla que más pesó"
+        frases.append(f"{titulo}: si el tiempo es {regla['SI tiempo es']}, los errores son "
+                      f"{regla['Y errores son']} y las ayudas son {regla['Y ayudas son']}, "
+                      f"el nivel es {regla['ENTONCES nivel es']}.")
         if regla["Y ayudas son"] == "muchas":
             frases.append("Pediste muchas ayudas: eso indica que dependiste del tutor, "
                           "por eso se recomienda novato.")
-    frases.append(f"Al combinar las {len(activas)} reglas activas el puntaje fue "
-                  f"{resultado.valor:.1f} de 10, que corresponde a {resultado.recomendado}.")
+    combinacion = ("Con esa regla" if len(activas) == 1
+                   else f"Al combinar las {len(activas)} reglas activas")
+    frases.append(f"{combinacion} el puntaje fue {resultado.puntaje:.1f} de 10, "
+                  f"que corresponde a {resultado.recomendado}.")
 
     if resultado.siguiente != resultado.recomendado:
         frases.append(f"El nivel cambia como máximo un escalón por problema, por eso pasas a "

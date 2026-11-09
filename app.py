@@ -19,10 +19,12 @@ st.set_page_config(page_title="Tutor de Python", page_icon=":snake:", layout="wi
 from tutor.ui import controlador, vistas  # noqa: E402
 
 controlador.iniciar_estado()
+# Menos margen arriba (el de Streamlit es muy grande): así el editor, los botones
+# y la consola caben en una pantalla de escritorio sin desplazarse.
+st.html("<style>[data-testid='stMainBlockContainer'] {padding-top: 2.5rem;}</style>")
 vistas.barra_lateral()
 
-st.title(":snake: Tutor de programación en Python")
-vistas.metricas()
+st.header(":snake: Tutor de programación en Python")
 vistas.generacion()  # avance o error al generar un problema
 vistas.resultado()  # decisión del sistema difuso al terminar
 

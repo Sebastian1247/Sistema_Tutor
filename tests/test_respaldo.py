@@ -11,9 +11,9 @@ APP = str(Path(__file__).resolve().parent.parent / "app.py")
 
 
 @pytest.mark.parametrize("error, motivo", [
-    (llm.ErrorCuota("429"), "límite del plan gratuito"),
-    (llm.ErrorLLM("sin conexión"), "No hubo conexión"),
-    (llm.RespuestaInvalida("json_validate_failed"), "no generó un problema válido"),
+    (llm.ErrorCuota("429"), "límite de uso"),
+    (llm.ErrorLLM("sin conexión"), "No hay conexión"),
+    (llm.RespuestaInvalida("json_validate_failed"), "No se pudo crear un problema nuevo"),
 ])
 def test_sin_llm_se_usa_el_banco_local(monkeypatch, error, motivo):
     def generar_falla(nivel, titulos_previos=()):

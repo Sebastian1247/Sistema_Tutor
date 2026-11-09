@@ -13,7 +13,7 @@ from tutor import banco, llm, sesion, validador
 
 CONSOLA_INICIAL = "Aquí aparecerá la salida de tu programa."
 
-MENSAJE_CUOTA_TUTOR = ("Se alcanzó el límite del plan gratuito de Groq. "
+MENSAJE_CUOTA_TUTOR = ("El tutor alcanzó su límite de uso por ahora. "
                        "Espera un minuto y vuelve a preguntar.")
 
 # Claves de st.session_state y su valor al abrir la página.
@@ -36,7 +36,6 @@ VALORES_INICIALES = {
     "error_llm": None,  # {"mensaje": para el estudiante, "detalle": técnico}
     "aviso_generacion": None,  # motivo por el que el problema vino del banco local
     "chat": [],
-    "correcciones": [],  # salidas esperadas que corrigió el validador
     "resultados_pruebas": None,  # resultado de cada caso al entregar
     "terminado": False,  # el problema ya se resolvió o se abandonó
     "resultado": None,  # modelos.Resultado del último problema
@@ -53,12 +52,11 @@ def iniciar_estado():
             st.session_state[clave] = valor
 
 
-def _reiniciar_problema(problema, correcciones, nivel):
+def _reiniciar_problema(problema, nivel):
     """Deja la sesión lista para un problema nuevo e inicia el reloj."""
     estado = st.session_state
     estado.error_llm = None
     estado.problema = problema
-    estado.correcciones = correcciones
     estado.nivel_problema = nivel
     estado.titulos_previos.append(problema.titulo)
     estado.id_problema += 1
@@ -126,35 +124,36 @@ def generar_pendiente(avance):
         nonlocal intentos
         intentos += 1
         reintento = f" (intento {intentos})" if intentos > 1 else ""
-        avance.update(label=f"Pidiendo un problema de nivel {nivel} al LLM{reintento}...")
+        avance.update(label=f"Creando un problema de nivel {nivel}{reintento}...")
         problema = llm.generar_problema(nivel, titulos_previos)
-        avance.update(label=f"Validando la solución de referencia con "
-                            f"{len(problema.casos_prueba)} casos de prueba...")
+        avance.update(label="Verificando que el problema esté bien planteado...")
         return problema
 
     previos = st.session_state.titulos_previos
     try:
-        problema, correcciones = validador.generar_problema_validado(nivel, previos, generar)
+        # Las correcciones del validador no se muestran al estudiante: los casos ya
+        # llegan corregidos.
+        problema, _ = validador.generar_problema_validado(nivel, previos, generar)
         aviso = None
     except (llm.ErrorLLM, ValueError) as error:
         # Sin LLM (cuota, red o respuestas inválidas) se usa el banco local: otro
         # generador con la misma firma que pasa por el mismo validador.
-        avance.update(label="Sin LLM: tomando un problema del banco local...")
+        avance.update(label="Tomando un problema del banco de ejercicios...")
         try:
-            problema, correcciones = validador.generar_problema_validado(
+            problema, _ = validador.generar_problema_validado(
                 nivel, previos, banco.problema_del_banco)
         except Exception as error_banco:
-            _error_generacion("No se pudo obtener un problema del LLM ni del banco local.",
+            _error_generacion("No se pudo preparar un problema.",
                               error_banco)
             return False
         aviso = _motivo_respaldo(error)
         if problema.titulo in previos:
-            aviso += " Ya viste todos los problemas de este nivel del banco; este se repite."
+            aviso += " Ya viste todos los ejercicios de este nivel del banco; este se repite."
     except Exception as error:
         _error_generacion("Ocurrió un error inesperado al generar el problema.", error)
         return False
 
-    _reiniciar_problema(problema, correcciones, nivel)
+    _reiniciar_problema(problema, nivel)
     st.session_state.aviso_generacion = aviso
     return True
 
@@ -162,12 +161,12 @@ def generar_pendiente(avance):
 def _motivo_respaldo(error):
     """Explica al estudiante por qué el problema vino del banco local."""
     if isinstance(error, llm.ErrorCuota):
-        motivo = "Se alcanzó el límite del plan gratuito de Groq"
+        motivo = "Se alcanzó el límite de uso por ahora"
     elif isinstance(error, ValueError):  # incluye llm.RespuestaInvalida
-        motivo = "El LLM no generó un problema válido"
+        motivo = "No se pudo crear un problema nuevo"
     else:
-        motivo = "No hubo conexión con el LLM"
-    return f"{motivo}, así que se usó un problema del banco local."
+        motivo = "No hay conexión a internet"
+    return f"{motivo}, así que este problema viene del banco de ejercicios."
 
 
 def _error_generacion(mensaje, error):

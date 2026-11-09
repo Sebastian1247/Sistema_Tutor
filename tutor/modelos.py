@@ -44,9 +44,12 @@ class Resultado:
         tiempo: Minutos usados (``TIEMPO_MAXIMO`` si se rindió).
         errores: Errores contados (al menos ``ERRORES_MAXIMOS`` si se rindió).
         ayudas: Preguntas que respondió el tutor.
-        valor: Salida nítida de la inferencia (centroide), entre 0 y 10.
+        valor: Salida nítida de la inferencia (centroide); por el centroide va de
+            1.56 a 8.44.
         recomendado: Nivel que corresponde a ``valor``.
         siguiente: Nivel del próximo problema (máximo un escalón de diferencia).
+        puntaje: ``valor`` reescalado de 0 a 10 para mostrarlo al estudiante
+            (ver ``difuso.puntaje``); no interviene en la decisión.
     """
 
     resuelto: bool
@@ -56,6 +59,7 @@ class Resultado:
     valor: float
     recomendado: str
     siguiente: str
+    puntaje: float
 
     def fila_historial(self, titulo, nivel):
         """Convierte el resultado en una fila de la tabla del historial.
@@ -74,7 +78,7 @@ class Resultado:
             "tiempo (min)": round(self.tiempo, 1),
             "errores": self.errores,
             "ayudas": self.ayudas,
-            "salida difusa": round(self.valor, 2),
+            "puntaje (0-10)": round(self.puntaje, 1),
             "recomendado": self.recomendado,
             "siguiente": self.siguiente,
         }

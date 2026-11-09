@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-red)
-![Pruebas](https://img.shields.io/badge/pruebas-129%20pytest-brightgreen)
+![Pruebas](https://img.shields.io/badge/pruebas-131%20pytest-brightgreen)
 
 Sistema tutor inteligente para practicar programación en Python. Ajusta la dificultad de cada problema al desempeño del estudiante:
 
@@ -169,7 +169,7 @@ python -m scripts.probar_fuzzy     # imprime casos de ejemplo y muestra las grá
 python -m pytest -p no:cacheprovider
 ```
 
-129 pruebas sin llamadas a Groq: el generador y el tutor se sustituyen por dobles de prueba.
+131 pruebas sin llamadas a Groq: el generador y el tutor se sustituyen por dobles de prueba.
 
 | Archivo | Cubre |
 |---|---|
