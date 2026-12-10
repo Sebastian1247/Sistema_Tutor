@@ -8,7 +8,7 @@ Las pruebas automáticas del sistema difuso están en ``tests/test_difuso.py``.
 
 import matplotlib.pyplot as plt
 
-from tutor.difuso import ayudas, errores, fuzzificar, inferir, nivel, tiempo
+from tutor.difuso import ayudas, errores, frustracion, fuzzificar, inferir, nivel, tiempo
 
 # Paso 1: fuzzificación (compara con la tabla del ejemplo a mano)
 print("tiempo = 10  ->", fuzzificar(tiempo, 10))
@@ -26,10 +26,18 @@ casos = [
 for t, e, a, descripcion in casos:
     valor, etiqueta, _ = inferir(t, e, a)
     print(f"t={t:>4} e={e:>4} a={a:>4} -> nivel={valor:5.2f} ({etiqueta:10}) {descripcion}")
+print()
+
+# Freno por frustración: el mismo desempeño con frustración baja, media y alta.
+for t, e, a, descripcion in [casos[0], casos[2]]:
+    for f in (None, 0.2, 0.4, 0.8):
+        valor, etiqueta, _ = inferir(t, e, a, f)
+        print(f"{descripcion:30} frustración={str(f):4} -> nivel={valor:5.2f} ({etiqueta})")
 
 tiempo.view()
 errores.view()
 ayudas.view()
+frustracion.view()
 _, _, simulacion = inferir(10, 4, 1.5)
 nivel.view(sim=simulacion)
 plt.show()

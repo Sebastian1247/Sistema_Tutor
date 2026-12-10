@@ -29,7 +29,7 @@ COMO_FUNCIONA = f"""
    escribas y **Entregar** lo prueba con los casos de prueba.
 3. Se miden tu **tiempo**, tus **errores** (cada compilación o ejecución con error y cada
    entrega incorrecta) y tus **ayudas** (cada pregunta que el tutor responde).
-4. Al terminar, el tutor combina esas tres medidas y decide tu siguiente nivel. Sube o
+4. Al terminar, el tutor combina esas medidas y decide tu siguiente nivel. Sube o
    baja como máximo un nivel por problema.
 5. **Me rindo** termina el problema y se evalúa con el peor caso
    ({config.TIEMPO_MAXIMO:.0f} min y {config.ERRORES_MAXIMOS} errores).
