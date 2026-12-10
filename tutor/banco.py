@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tutor.modelos import Problema
 
-RUTA_BANCO = Path(__file__).parent / "banco_problemas.json"
+RUTA_BANCO = Path(__file__).parent / "recursos" / "banco_problemas.json"
 
 
 @lru_cache(maxsize=1)

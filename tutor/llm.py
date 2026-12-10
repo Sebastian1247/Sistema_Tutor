@@ -27,7 +27,7 @@ from langchain_groq import ChatGroq
 from tutor import config
 from tutor.modelos import Problema
 
-with open(Path(__file__).parent / "prompts.toml", "rb") as archivo:
+with open(Path(__file__).parent / "recursos" / "prompts.toml", "rb") as archivo:
     PROMPTS = tomllib.load(archivo)
 
 

@@ -2,6 +2,14 @@
 # Contiene GROQ_API_KEY: nunca debe subirse.
 .env
 .env.*
+# La plantilla sin claves sí se sube.
+!.env.example
+
+# --- Reconocimiento de emociones ---
+# El dataset FER2013 (~36 000 imágenes) no se redistribuye, y los pesos de la red
+# se publican en GitHub Releases: git guardaría una copia de 31 MB por versión.
+datos/
+modelos/
 
 # --- Entorno virtual ---
 .venv/

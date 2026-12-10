@@ -55,13 +55,18 @@ python -m venv .venv
 # Linux / macOS
 source .venv/bin/activate
 
-pip install -r requirements.txt
-pip install -r requirements-dev.txt   # opcional: pytest, para correr las pruebas
+pip install -e ".[dev]"   # sin [dev] no se instala pytest
 ```
+
+Las dependencias están en [`pyproject.toml`](pyproject.toml). Los pesos de la red de emociones (`modelos/emociones.weights.h5`) se descargan solos de GitHub Releases la primera vez que se usan.
 
 ## Configuración
 
-Crea un archivo `.env` en la raíz del proyecto. Ya está en `.gitignore`.
+Copia la plantilla y pon tu clave. El `.env` ya está en `.gitignore`.
+
+```bash
+cp .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
+```
 
 ```dotenv
 GROQ_API_KEY=tu_clave
@@ -77,7 +82,7 @@ MODELO_CHAT=openai/gpt-oss-20b
 | `MODELO_PROBLEMAS` | no | Modelo que genera los problemas |
 | `MODELO_CHAT` | no | Modelo del tutor |
 
-Las demás constantes (universos difusos, intentos de generación, timeout y tamaño del historial) están en [`tutor/config.py`](tutor/config.py). Los prompts y los criterios de dificultad están en [`tutor/prompts.toml`](tutor/prompts.toml).
+Las demás constantes (universos difusos, intentos de generación, timeout y tamaño del historial) están en [`tutor/config.py`](tutor/config.py). Los prompts y los criterios de dificultad están en [`tutor/recursos/prompts.toml`](tutor/recursos/prompts.toml).
 
 ## Uso
 
@@ -111,17 +116,24 @@ tutor/
 ├── sesion.py              Reglas del flujo: errores, entrega, rendirse, nivel, explicación
 ├── difuso.py              Sistema de inferencia difusa Mamdani
 ├── llm.py                 Generador de problemas y tutor (único módulo que usa Groq/LangChain)
-├── prompts.toml           Prompts y criterios de dificultad por nivel
 ├── banco.py               Banco local de problemas
-├── banco_problemas.json   15 problemas validados
+├── emociones.py           Red neuronal de emociones (CNN entrenada con FER2013)
+├── recursos/
+│   ├── prompts.toml           Prompts y criterios de dificultad por nivel
+│   └── banco_problemas.json   15 problemas validados
 └── ui/
     ├── controlador.py     Estado de la sesión y acciones de los botones
     └── vistas.py          Una función por región de la pantalla
+datos/fer2013/             Dataset para entrenar la red de emociones (no está en git)
+modelos/                   Pesos de la red de emociones (se descargan; no están en git)
 scripts/
 ├── evaluar_tutor.py       Evaluación de fugas del tutor (llama a Groq)
-└── probar_fuzzy.py        Prueba manual del sistema difuso con gráficas
+├── probar_fuzzy.py        Prueba manual del sistema difuso con gráficas
+├── entrenar_emociones.py  Entrena la red de emociones y mide su precisión
+└── probar_camara.py       Prueba manual de la red de emociones con la cámara
 tests/                     Pruebas con pytest (sin llamadas al LLM)
 docs/img/                  Capturas y figuras del README
+pyproject.toml             Dependencias y configuración de pytest
 ```
 
 ```mermaid
