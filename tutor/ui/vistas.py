@@ -33,9 +33,31 @@ COMO_FUNCIONA = f"""
    baja como máximo un nivel por problema.
 5. **Me rindo** termina el problema y se evalúa con el peor caso
    ({config.TIEMPO_MAXIMO:.0f} min y {config.ERRORES_MAXIMOS} errores).
+6. Si activas la **cámara**, el tutor también estima tu **frustración**. Nunca sube tu
+   nivel: si te ve muy frustrado, frena la subida o baja un nivel para que recuperes
+   la confianza.
 
 Las pistas que aparecen bajo un error de Python no cuentan como ayuda.
 """
+
+AVISO_CAMARA = ("Toma una foto cada 5 s mientras resuelves un problema y estima qué tan "
+                "frustrado te ves. Las fotos se analizan en tu computadora y se descartan al "
+                "instante: no se guardan ni se envían a ningún lado. Sólo se guarda un número "
+                "por foto, y la cámara se apaga al terminar cada problema.")
+
+AVISO_VIDEO = ("Muestra lo que ve la cámara con el rostro detectado, la emoción y el % de "
+               "emoción negativa. Es sólo para que veas cómo funciona: la frustración se "
+               "sigue calculando con una foto cada 5 s y el video no se guarda.")
+
+# Texto que se muestra según MonitorEmociones.estado.
+ESTADOS_CAMARA = {
+    "iniciando": ":hourglass_flowing_sand: Encendiendo la cámara...",
+    "sin_camara": ":warning: No se pudo abrir la cámara (¿la está usando otra aplicación?). "
+                  "El tutor sigue funcionando sin medir la frustración.",
+    "sin_pesos": ":warning: No se pudo cargar el reconocedor de emociones (faltan los pesos "
+                 "y no hay internet para descargarlos). El tutor sigue funcionando sin él.",
+    "apagado": ":no_entry_sign: Apagada: se enciende cuando empieza un problema.",
+}
 
 
 def _badge_nivel(nivel):
@@ -64,6 +86,17 @@ def barra_lateral():
 
         st.subheader("Este problema")
         metricas()
+        st.toggle(":camera: Usar cámara", key="usar_camara",
+                  on_change=controlador.actualizar_camara, help=AVISO_CAMARA)
+        if st.session_state.usar_camara:
+            estado_camara()
+            st.toggle(":eye: Ver la cámara", key="ver_camara",
+                      on_change=controlador.actualizar_camara, help=AVISO_VIDEO)
+            if st.session_state.ver_camara:
+                # El navegador recibe el video directo del servidor MJPEG y lo
+                # redibuja solo: Streamlit sólo pone la etiqueta una vez.
+                st.html(f'<img src="{controlador.url_video()}" alt="Video de la cámara" '
+                        'style="width: 100%; border-radius: 0.5rem;">')
 
         with st.expander(":question: ¿Cómo funciona?"):
             st.markdown(COMO_FUNCIONA)
@@ -92,6 +125,22 @@ def metricas():
                           "incorrecta.")
     m_ayudas.metric(":bulb: Ayudas", st.session_state.ayudas, border=True,
                     help="Suma 1 cada pregunta que el tutor responde.")
+
+
+@st.fragment(run_every=2)
+def estado_camara():
+    """Dibuja el estado de la cámara; se redibuja solo para ver cuando termina de encender.
+
+    No muestra el valor de la frustración mientras se resuelve: verlo subir
+    podría distraer o estresar más al estudiante. Se muestra en el resultado.
+    """
+    monitor = controlador.monitor_emociones()
+    if monitor.estado == "activo":
+        n = monitor.num_muestras
+        st.caption(f":red_circle: Cámara activa · {n} {'foto' if n == 1 else 'fotos'} "
+                   "con tu rostro en este problema")
+    else:
+        st.caption(ESTADOS_CAMARA[monitor.estado])
 
 
 # --- Generación del problema y resultado (arriba, donde mira el estudiante) ---
@@ -134,6 +183,9 @@ def resultado():
         c1, c2 = st.columns([3, 1], vertical_alignment="center")
         with c1:
             st.markdown(sesion.explicar_resultado(r, st.session_state.nivel_problema))
+            animo = sesion.mensaje_animo(r)
+            if animo:
+                st.info(f":seedling: {animo}")
             st.progress(r.puntaje / 10, text=f"Tu puntaje: {r.puntaje:.1f} de 10")
             st.caption(" · ".join(f"{nombre} de {a:.0f} a {b:.0f}"
                                   for nombre, (a, b) in difuso.zonas_puntaje().items())
@@ -146,7 +198,7 @@ def resultado():
         with st.expander(":brain: Ver cómo se calculó tu nivel"):
             d1, d2 = st.columns([2, 3])
             with d1:
-                frustracion = ("sin cámara" if r.frustracion is None
+                frustracion = ("no medida" if r.frustracion is None
                                else f"{r.frustracion:.2f}")
                 st.markdown(f"**Entradas:** tiempo = {r.tiempo:.1f} min · "
                             f"errores = {r.errores} · ayudas = {r.ayudas} · "

@@ -286,3 +286,27 @@ def explicar_resultado(resultado, nivel_problema):
         frases.append(f"El nivel cambia como máximo un escalón por problema, por eso pasas a "
                       f"{resultado.siguiente} y no directo a {resultado.recomendado}.")
     return " ".join(frases)
+
+
+MENSAJE_ANIMO = ("Se notó que este problema te frustró, y es normal: equivocarse es parte de "
+                 "aprender a programar. Tómate un respiro antes del siguiente y, si te atoras, "
+                 "pídele una pista al tutor en lugar de quedarte bloqueado.")
+
+
+def mensaje_animo(resultado):
+    """Regresa un mensaje de ánimo si hubo frustración alta y el siguiente nivel es novato.
+
+    Con frustración alta el sistema difuso baja un nivel, pero en novato ya no se
+    puede bajar más: ahí lo que queda es animar al estudiante. No cambia la
+    decisión del sistema difuso.
+
+    Args:
+        resultado: ``Resultado`` de ``evaluar_desempeno``.
+
+    Returns:
+        El texto del mensaje, o None si no aplica (incluso sin cámara).
+    """
+    if resultado.frustracion is None or resultado.siguiente != "novato":
+        return None
+    grados = difuso.fuzzificar(difuso.frustracion, resultado.frustracion)
+    return MENSAJE_ANIMO if max(grados, key=grados.get) == "alta" else None

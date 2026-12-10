@@ -4,6 +4,7 @@ La cámara y la red se reemplazan por versiones falsas: así las pruebas corren
 en cualquier computadora y en milisegundos.
 """
 
+import http.client
 import time
 
 import numpy as np
@@ -37,13 +38,21 @@ class CamaraFalsa:
         self.liberada = True
 
 
+CAJA = (40, 20, 60, 60)
+
+
+def con_caja(probabilidades):
+    """Imita la salida de ``analizar_cuadro``: probabilidades y caja, o None."""
+    return None if probabilidades is None else (probabilidades, CAJA)
+
+
 def crear_monitor(resultados, camara=None, intervalo=60):
     """Monitor cuyo analizador entrega ``resultados`` en orden (``None`` = sin rostro)."""
     pendientes = iter(resultados)
     camara = camara or CamaraFalsa()
     return emociones.MonitorEmociones(
         abrir_camara=lambda: camara,
-        crear_analizador=lambda: lambda cuadro: next(pendientes),
+        crear_analizador=lambda: lambda cuadro: con_caja(next(pendientes)),
         intervalo=intervalo,
     )
 
@@ -99,9 +108,18 @@ def test_analizar_cuadro_usa_el_rostro_mas_grande():
         return una_emocion("happy")[np.newaxis, :]
 
     detector = DetectorFalso([(10, 10, 20, 20), (110, 10, 80, 80)])
-    probabilidades = emociones.analizar_cuadro(cuadro, modelo, detector)
+    probabilidades, caja = emociones.analizar_cuadro(cuadro, modelo, detector)
     assert probabilidades.argmax() == emociones.CLASES.index("happy")
+    assert caja == (110, 10, 80, 80)
     assert recibidos[0].mean() == pytest.approx(1.0)  # analizó la cara blanca (grande)
+
+
+def test_dibujar_analisis_no_modifica_la_foto_original():
+    cuadro = np.zeros((120, 160, 3), dtype=np.uint8)
+    dibujado = emociones.dibujar_analisis(cuadro, (una_emocion("sad"), CAJA))
+    assert cuadro.max() == 0                       # la original sigue negra
+    assert dibujado.shape == cuadro.shape and dibujado.max() > 0
+    assert emociones.dibujar_analisis(cuadro, None).max() > 0   # escribe "Sin rostro"
 
 
 # --- MonitorEmociones ---
@@ -184,7 +202,7 @@ def test_una_foto_con_error_no_detiene_el_hilo():
         resultado = next(resultados)
         if isinstance(resultado, Exception):
             raise resultado
-        return resultado
+        return con_caja(resultado)
 
     monitor = emociones.MonitorEmociones(abrir_camara=CamaraFalsa,
                                          crear_analizador=lambda: analizador, intervalo=0.01)
@@ -194,3 +212,99 @@ def test_una_foto_con_error_no_detiene_el_hilo():
         time.sleep(0.01)
     monitor.detener()
     assert monitor.num_muestras >= 2
+
+
+# --- Video opcional ---
+
+def test_sin_video_no_se_guarda_ningun_cuadro():
+    monitor = crear_monitor([una_emocion("sad")])
+    monitor.preparar()
+    monitor.muestrear()
+    assert monitor.ultimo_cuadro() is None
+
+
+def test_con_video_se_guarda_el_ultimo_cuadro_y_se_borra_al_ocultarlo():
+    monitor = crear_monitor([una_emocion("sad")])
+    monitor.preparar()
+    monitor.mostrar_video = True
+    monitor.muestrear()
+    assert monitor.ultimo_cuadro() is not None
+    monitor.mostrar_video = False
+    assert monitor.ultimo_cuadro() is None
+
+
+def test_cuadros_del_video_no_cuentan_para_la_frustracion():
+    monitor = crear_monitor([una_emocion("angry"), una_emocion("happy")])
+    monitor.preparar()
+    monitor.mostrar_video = True
+    assert monitor.muestrear(guardar=False) == pytest.approx(1.0)
+    monitor.muestrear()
+    assert monitor.num_muestras == 1
+    assert monitor.frustracion() == pytest.approx(0.0)
+
+
+def test_con_video_el_hilo_muestra_cuadros_entre_fotos():
+    # Intervalo largo: en 1 s no toca ninguna foto, pero el video sí avanza
+    monitor = crear_monitor([una_emocion("sad")] * 1000, intervalo=60)
+    monitor.mostrar_video = True
+    monitor.iniciar()
+    limite = time.monotonic() + 5
+    while monitor.ultimo_cuadro() is None and time.monotonic() < limite:
+        time.sleep(0.01)
+    assert monitor.ultimo_cuadro() is not None
+    assert monitor.num_muestras == 0
+    monitor.detener()
+    assert monitor.ultimo_cuadro() is None             # al apagar no queda imagen
+
+
+# --- Servidor de video MJPEG ---
+
+class MonitorConCuadro:
+    """Imita al monitor: ``ultimo_cuadro`` regresa lo que se le asigne."""
+
+    def __init__(self):
+        self.cuadro = None
+
+    def ultimo_cuadro(self):
+        return self.cuadro
+
+
+def leer_hasta(respuesta, fragmento, limite=5):
+    """Lee el video hasta encontrar ``fragmento`` (o falla tras ``limite`` segundos)."""
+    leido = b""
+    fin = time.monotonic() + limite
+    while fragmento not in leido:
+        assert time.monotonic() < fin, f"no llegó {fragmento!r}"
+        leido += respuesta.read1(4096)
+    return leido
+
+
+@pytest.fixture
+def servidor_video():
+    monitor = MonitorConCuadro()
+    servidor = emociones.servir_video(monitor)
+    yield monitor, servidor
+    servidor.shutdown()
+    servidor.server_close()
+
+
+def test_el_video_manda_la_espera_y_despues_los_cuadros(servidor_video):
+    monitor, servidor = servidor_video
+    conexion = http.client.HTTPConnection("127.0.0.1", servidor.server_port, timeout=5)
+    conexion.request("GET", "/video")
+    respuesta = conexion.getresponse()
+    assert respuesta.status == 200
+    assert respuesta.getheader("Content-Type").startswith("multipart/x-mixed-replace")
+
+    leer_hasta(respuesta, servidor.en_espera)          # cámara apagada: imagen de espera
+    monitor.cuadro = b"JPEG-FALSO"
+    leer_hasta(respuesta, b"JPEG-FALSO")              # llega el cuadro nuevo
+    conexion.close()
+
+
+def test_el_servidor_solo_atiende_video(servidor_video):
+    _, servidor = servidor_video
+    conexion = http.client.HTTPConnection("127.0.0.1", servidor.server_port, timeout=5)
+    conexion.request("GET", "/otra")
+    assert conexion.getresponse().status == 404
+    conexion.close()

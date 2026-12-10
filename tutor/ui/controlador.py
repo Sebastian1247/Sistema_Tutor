@@ -9,7 +9,7 @@ import time
 
 import streamlit as st
 
-from tutor import banco, llm, sesion, validador
+from tutor import banco, emociones, llm, sesion, validador
 
 CONSOLA_INICIAL = "Aquí aparecerá la salida de tu programa."
 
@@ -40,6 +40,8 @@ VALORES_INICIALES = {
     "terminado": False,  # el problema ya se resolvió o se abandonó
     "resultado": None,  # modelos.Resultado del último problema
     "historial": [],  # una fila por problema terminado
+    "usar_camara": False,  # el estudiante activó la medición de la frustración
+    "ver_camara": False,  # además quiere ver el video con su emoción
 }
 
 
@@ -72,6 +74,53 @@ def _reiniciar_problema(problema, nivel):
     estado.resultado = None
     estado.fin = None
     estado.inicio = time.time()  # después de generar y validar: la espera no cuenta
+    monitor_emociones().reiniciar()  # la frustración se mide por problema
+    actualizar_camara()
+
+
+# --- Cámara (frustración) ---
+
+@st.cache_resource
+def monitor_emociones():
+    """Regresa el monitor de emociones, uno solo para toda la aplicación.
+
+    ``st.cache_resource`` lo conserva entre recargas de la página: si se creara
+    en cada recarga se abrirían varias cámaras y se perderían las muestras. Es
+    uno solo porque la cámara es una sola (la de la computadora donde corre
+    Streamlit).
+    """
+    return emociones.MonitorEmociones()
+
+
+@st.cache_resource
+def url_video():
+    """Inicia (una sola vez) el servidor de video MJPEG y regresa su dirección.
+
+    Se inicia hasta que alguien activa "Ver la cámara": si nadie ve el video,
+    no hay servidor.
+    """
+    servidor = emociones.servir_video(monitor_emociones())
+    return f"http://127.0.0.1:{servidor.server_port}/video"
+
+
+def actualizar_camara():
+    """Enciende la cámara sólo si el estudiante la activó y hay un problema en curso.
+
+    Fuera de un problema (al leer el resultado, por ejemplo) la cámara se apaga:
+    sólo interesa la frustración mientras resuelve, y así su luz no queda
+    encendida sin motivo. También es el callback de los interruptores de la
+    cámara y del video.
+    """
+    estado = st.session_state
+    monitor = monitor_emociones()
+    # .get: Streamlit borra la clave de un interruptor cuando deja de dibujarse
+    # ("Ver la cámara" sólo aparece con la cámara activada).
+    monitor.mostrar_video = estado.usar_camara and estado.get("ver_camara", False)
+    en_curso = estado.problema is not None and not estado.terminado
+    if estado.usar_camara and en_curso:
+        monitor.iniciar()
+    else:
+        monitor.detener()
 
 
 def clave_entrada():
@@ -223,12 +272,15 @@ def _finalizar(resuelto):
     if st.session_state.terminado:
         return
     st.session_state.fin = time.time()  # detiene el reloj
+    # Si el estudiante apagó la cámara, no se usa lo que se alcanzó a medir.
+    frustracion = monitor_emociones().frustracion() if st.session_state.usar_camara else None
     resultado = sesion.evaluar_desempeno(
         resuelto,
         minutos_transcurridos(),
         st.session_state.errores,
         st.session_state.ayudas,
         st.session_state.nivel_problema,
+        frustracion,
     )
     st.session_state.errores = resultado.errores  # al rendirse sube al máximo
     st.session_state.resultado = resultado
@@ -238,6 +290,7 @@ def _finalizar(resuelto):
     st.session_state.nivel = resultado.siguiente
     st.session_state.nivel_sugerido = resultado.siguiente
     st.session_state.terminado = True
+    actualizar_camara()  # el problema terminó: se apaga
 
 
 # --- Chat con el tutor ---

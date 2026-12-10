@@ -12,10 +12,16 @@ Para el tutor, ``MonitorEmociones`` toma una foto cada pocos segundos mientras
 el estudiante resuelve un problema y calcula su frustración: el promedio de la
 probabilidad de emociones negativas. Se promedian muchas fotos porque la red
 confunde una cara neutral con una negativa en cerca del 23 % de los casos.
+
+``servir_video`` transmite el video del monitor al navegador como MJPEG: así
+se ve fluido, cosa que Streamlit no logra redibujando una imagen tras otra.
 """
 
+import os
 import sys
 import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
@@ -48,7 +54,19 @@ NOMBRES = {
 NEGATIVAS = ["angry", "disgust", "fear", "sad"]
 INDICES_NEGATIVAS = [CLASES.index(clase) for clase in NEGATIVAS]
 
-INTERVALO_CAPTURA = 5.0  # segundos entre fotos
+INTERVALO_CAPTURA = 5.0  # segundos entre fotos que cuentan para la frustración
+# Sin video, el hilo revisa cada medio segundo si lo activaron, para no
+# esperar hasta la siguiente foto en mostrarlo.
+ESPERA_MAXIMA = 0.5
+# Ancho máximo del video que se manda al navegador. 640 es lo que entrega la
+# cámara por defecto, así que normalmente no se reduce: con el escalado de
+# Windows (125-150 %) la barra lateral ocupa más píxeles reales de lo que
+# parece, y un cuadro más chico se veía borroso al estirarse.
+ANCHO_VIDEO = 640
+CALIDAD_JPEG = 90
+
+VERDE = (0, 255, 0)  # colores en BGR, el orden de OpenCV
+ROJO = (0, 0, 255)
 
 
 def crear_modelo():
@@ -57,10 +75,17 @@ def crear_modelo():
     TensorFlow se importa aquí y no al inicio del módulo porque tarda varios
     segundos en cargar; así sólo se paga ese costo cuando de verdad se usa la red.
 
+    Antes de importarlo se desactiva oneDNN: medido en un i7-14700HX, con oneDNN
+    analizar un rostro tarda ~180 ms y sin él ~8.5 ms. oneDNN está pensado para
+    lotes grandes; el tutor analiza una sola imagen a la vez. La variable sólo
+    tiene efecto si TensorFlow todavía no se ha importado, y ``setdefault``
+    respeta el valor si alguien ya la definió.
+
     Returns:
         Modelo de Keras que recibe lotes de forma ``(n, 48, 48, 1)`` con valores
         entre 0 y 1 y devuelve la probabilidad de cada una de las 7 clases.
     """
+    os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
     import tensorflow as tf
     from keras import layers, models
 
@@ -192,25 +217,75 @@ def analizar_cuadro(cuadro, modelo, detector):
         detector: Detector de ``crear_detector``.
 
     Returns:
-        Probabilidades de las 7 emociones, o ``None`` si no hay ningún rostro.
+        Tupla ``(probabilidades, caja)`` con las probabilidades de las 7
+        emociones y la caja ``(x, y, ancho, alto)`` del rostro, o ``None`` si no
+        hay ningún rostro.
     """
     gris = cv2.cvtColor(cuadro, cv2.COLOR_BGR2GRAY)
     rostros = detectar_rostros(gris, detector)
     if len(rostros) == 0:
         return None
-    caja = max(rostros, key=lambda r: r[2] * r[3])
-    return predecir(modelo, preparar_rostro(gris, caja))
+    caja = tuple(int(v) for v in max(rostros, key=lambda r: r[2] * r[3]))
+    return predecir(modelo, preparar_rostro(gris, caja)), caja
+
+
+def dibujar_analisis(cuadro, analisis):
+    """Dibuja sobre una copia de la foto la caja del rostro, su emoción y el % negativo.
+
+    Args:
+        cuadro: Foto en color (BGR).
+        analisis: Resultado de ``analizar_cuadro`` (``None`` si no hubo rostro).
+
+    Returns:
+        Copia de la foto con las anotaciones; la original no se modifica.
+    """
+    cuadro = cuadro.copy()
+    fuente = cv2.FONT_HERSHEY_SIMPLEX
+    if analisis is None:
+        cv2.putText(cuadro, "Sin rostro", (10, 30), fuente, 0.8, ROJO, 2)
+        return cuadro
+    probabilidades, (x, y, ancho, alto) = analisis
+    indice = int(np.argmax(probabilidades))
+    texto = (f"{NOMBRES[CLASES[indice]]} ({probabilidades[indice]:.0%}) | "
+             f"negativa {probabilidad_negativa(probabilidades):.0%}")
+    cv2.rectangle(cuadro, (x, y), (x + ancho, y + alto), VERDE, 2)
+    cv2.putText(cuadro, texto, (x, max(y - 10, 20)), fuente, 0.7, VERDE, 2)
+    return cuadro
+
+
+def codificar_video(cuadro):
+    """Reduce un cuadro a ``ANCHO_VIDEO`` y lo comprime en JPEG para la interfaz.
+
+    Se hace en el hilo del monitor y no en Streamlit, que convertiría cada
+    cuadro a PNG en el hilo de la página.
+
+    Returns:
+        Los bytes del JPEG.
+    """
+    alto, ancho = cuadro.shape[:2]
+    if ancho > ANCHO_VIDEO:
+        cuadro = cv2.resize(cuadro, (ANCHO_VIDEO, round(alto * ANCHO_VIDEO / ancho)))
+    _, jpeg = cv2.imencode(".jpg", cuadro, [cv2.IMWRITE_JPEG_QUALITY, CALIDAD_JPEG])
+    return jpeg.tobytes()
 
 
 def _abrir_camara_web():
-    """Abre la cámara principal. En Windows, DirectShow la abre más rápido."""
+    """Abre la cámara principal. En Windows, DirectShow la abre más rápido.
+
+    Se pide un búfer de un solo cuadro: OpenCV guarda los cuadros que no se han
+    leído, y como el monitor lee menos seguido de lo que la cámara los produce,
+    sin esto entregaría fotos viejas.
+    """
     if sys.platform == "win32":
-        return cv2.VideoCapture(0, cv2.CAP_DSHOW)
-    return cv2.VideoCapture(0)
+        camara = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+    else:
+        camara = cv2.VideoCapture(0)
+    camara.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # algunos controladores lo ignoran
+    return camara
 
 
 def _crear_analizador_red():
-    """Carga la red y el detector y regresa una función ``cuadro -> probabilidades``."""
+    """Carga la red y el detector y regresa la función ``cuadro -> analizar_cuadro(...)``."""
     modelo, detector = cargar_modelo(), crear_detector()
     return lambda cuadro: analizar_cuadro(cuadro, modelo, detector)
 
@@ -228,6 +303,11 @@ class MonitorEmociones:
         ...
         monitor.frustracion()        # al terminarlo: promedio de 0 a 1, o None
         monitor.reiniciar()          # antes del siguiente problema
+
+    Opcionalmente muestra el video: con ``mostrar_video = True`` analiza cada
+    cuadro que entrega la cámara y guarda el último, dibujado, para que la
+    interfaz lo enseñe. Esos cuadros no cuentan para la frustración (seguiría contando una
+    foto cada ``intervalo``) y sólo se guarda el último, en memoria.
 
     Atributos:
         estado: ``"apagado"``, ``"iniciando"`` (cargando la red y la cámara),
@@ -253,9 +333,28 @@ class MonitorEmociones:
         self._analizador = None
         self._camara = None
         self._muestras = []
+        self._mostrar_video = False
+        self._cuadro = None  # último cuadro dibujado; sólo existe mientras se muestra
         self._candado = threading.Lock()  # el hilo agrega muestras mientras la UI las lee
         self._detener = threading.Event()
         self._hilo = None
+
+    @property
+    def mostrar_video(self):
+        """True si se está guardando el último cuadro para mostrarlo."""
+        return self._mostrar_video
+
+    @mostrar_video.setter
+    def mostrar_video(self, valor):
+        with self._candado:
+            self._mostrar_video = bool(valor)
+            if not valor:
+                self._cuadro = None  # al ocultar el video no queda ninguna imagen
+
+    def ultimo_cuadro(self):
+        """Último cuadro con el rostro dibujado (JPEG), o None si no se muestra el video."""
+        with self._candado:
+            return self._cuadro
 
     def iniciar(self):
         """Empieza a tomar fotos en un hilo aparte. No hace nada si ya está activo.
@@ -320,8 +419,14 @@ class MonitorEmociones:
         self.estado = "activo"
         return True
 
-    def muestrear(self):
+    def muestrear(self, guardar=True):
         """Toma una foto, la analiza y guarda su probabilidad negativa.
+
+        Si se muestra el video, también guarda la foto dibujada como último cuadro.
+
+        Args:
+            guardar: False para un cuadro que sólo es para el video: se analiza
+                y se dibuja, pero no cuenta para la frustración.
 
         Returns:
             La probabilidad negativa de la foto, o ``None`` si no se pudo leer la
@@ -330,29 +435,135 @@ class MonitorEmociones:
         leido, cuadro = self._camara.read()
         if not leido:
             return None
-        probabilidades = self._analizador(cuadro)
-        if probabilidades is None:
+        analisis = self._analizador(cuadro)
+        if self._mostrar_video:
+            dibujado = codificar_video(dibujar_analisis(cuadro, analisis))
+            with self._candado:
+                if self._mostrar_video:  # pudieron ocultarlo mientras se dibujaba
+                    self._cuadro = dibujado
+        if analisis is None:
             return None
-        valor = probabilidad_negativa(probabilidades)
-        with self._candado:
-            self._muestras.append(valor)
+        valor = probabilidad_negativa(analisis[0])
+        if guardar:
+            with self._candado:
+                self._muestras.append(valor)
         return valor
 
     def _ciclo(self):
         """Cuerpo del hilo: prepara y toma una foto cada ``intervalo`` segundos.
 
-        Espera antes de la primera foto porque muchas cámaras entregan cuadros
-        oscuros justo al encender.
+        Con el video visible no espera entre cuadros: ``read`` ya espera al
+        siguiente cuadro de la cámara, así que el video va a la velocidad que
+        ella da. Esos cuadros no cuentan para la frustración. Espera antes de la
+        primera foto porque muchas cámaras entregan cuadros oscuros al encender.
         """
         if not self.preparar():
             return
         try:
-            while not self._detener.wait(self._intervalo):
+            proxima = time.monotonic() + self._intervalo
+            while True:
+                restante = proxima - time.monotonic()
+                # Con video, una pausa mínima por si read falla al instante
+                # (cámara desconectada): sin ella el ciclo ocuparía un núcleo.
+                espera = 0.01 if self._mostrar_video else min(ESPERA_MAXIMA, restante)
+                if self._detener.wait(max(espera, 0)):
+                    break
+                toca_muestra = time.monotonic() >= proxima
+                if toca_muestra:
+                    proxima = time.monotonic() + self._intervalo
+                elif not self._mostrar_video:
+                    continue  # sólo revisó si activaron el video
                 try:
-                    self.muestrear()
+                    self.muestrear(guardar=toca_muestra)
                 except Exception:  # una foto fallida no debe tumbar el hilo
                     continue
         finally:
             self._camara.release()
             self._camara = None
+            with self._candado:
+                self._cuadro = None
             self.estado = "apagado"
+
+
+# --- Video MJPEG para el navegador ---
+#
+# MJPEG es una respuesta HTTP que nunca termina: una imagen JPEG tras otra,
+# separadas por una frontera. Una etiqueta <img> que apunta a ella la muestra
+# como video, y el navegador la redibuja solo, sin recargar la página.
+
+FRONTERA = b"cuadro"
+PAUSA_VIDEO = 0.02  # cada cuánto revisa el servidor si hay un cuadro nuevo
+
+
+def _cuadro_en_espera():
+    """JPEG que se muestra mientras la cámara está apagada o encendiendo."""
+    imagen = np.zeros((300, ANCHO_VIDEO, 3), dtype=np.uint8)
+    # OpenCV no dibuja acentos, por eso "camara".
+    cv2.putText(imagen, "Esperando la camara...", (60, 155),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (200, 200, 200), 2)
+    return codificar_video(imagen)
+
+
+class _ManejadorVideo(BaseHTTPRequestHandler):
+    """Atiende ``GET /video``: manda los cuadros del monitor conforme aparecen."""
+
+    def do_GET(self):  # noqa: N802 (nombre que exige http.server)
+        """Transmite el video hasta que el navegador cierra la conexión."""
+        if self.path != "/video":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         f"multipart/x-mixed-replace; boundary={FRONTERA.decode()}")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            self.wfile.write(b"--" + FRONTERA + b"\r\n")
+            anterior = object()  # distinto de cualquier cuadro: manda el primero
+            while True:
+                cuadro = self.server.monitor.ultimo_cuadro()
+                if cuadro is not anterior:  # cada cuadro nuevo es otro objeto
+                    self._enviar(cuadro if cuadro is not None else self.server.en_espera)
+                    anterior = cuadro
+                time.sleep(PAUSA_VIDEO)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # el navegador cerró la página o recargó la imagen
+
+    def _enviar(self, jpeg):
+        """Manda un cuadro seguido de la frontera.
+
+        La frontera va justo después del cuadro y no antes del siguiente:
+        algunos navegadores sólo dibujan un cuadro cuando reciben la frontera
+        que lo cierra.
+        """
+        self.wfile.write(b"Content-Type: image/jpeg\r\n"
+                         + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                         + jpeg + b"\r\n--" + FRONTERA + b"\r\n")
+        self.wfile.flush()
+
+    def log_message(self, formato, *args):
+        """No escribe cada petición en la consola de Streamlit."""
+
+
+def servir_video(monitor, puerto=0):
+    """Inicia en un hilo un servidor HTTP local que transmite el video del monitor.
+
+    Escucha sólo en ``127.0.0.1``: el video no es accesible desde otra
+    computadora. Con ``puerto=0`` el sistema elige uno libre, así nunca choca
+    con otro programa.
+
+    Args:
+        monitor: Objeto con ``ultimo_cuadro()`` que regresa bytes JPEG o None.
+        puerto: Puerto donde escuchar; 0 = uno libre.
+
+    Returns:
+        El ``ThreadingHTTPServer`` ya funcionando. La dirección del video es
+        ``f"http://127.0.0.1:{servidor.server_port}/video"``; para detenerlo,
+        ``servidor.shutdown()``.
+    """
+    servidor = ThreadingHTTPServer(("127.0.0.1", puerto), _ManejadorVideo)
+    servidor.daemon_threads = True  # una conexión abierta no impide cerrar la app
+    servidor.monitor = monitor
+    servidor.en_espera = _cuadro_en_espera()
+    threading.Thread(target=servidor.serve_forever, name="video-mjpeg", daemon=True).start()
+    return servidor

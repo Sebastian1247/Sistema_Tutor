@@ -201,6 +201,26 @@ def test_explicacion_con_frustracion_alta():
     assert "80% (alta)" in texto and "recuperes la confianza" in texto
 
 
+# --- mensaje de ánimo ---
+
+def test_animo_con_frustracion_alta_en_novato():
+    # En novato ya no se puede bajar: sólo queda animar
+    r = sesion.evaluar_desempeno(True, 18, 5, 3, "novato", frustracion=0.8)
+    assert r.siguiente == "novato"
+    assert sesion.mensaje_animo(r) == sesion.MENSAJE_ANIMO
+
+
+@pytest.mark.parametrize("frustracion, nivel", [
+    (None, "novato"),          # sin cámara
+    (0.2, "novato"),           # frustración baja
+    (0.4, "novato"),           # frustración media
+    (0.8, "avanzado"),         # alta, pero el siguiente es intermedio (ya se bajó un nivel)
+])
+def test_sin_animo(frustracion, nivel):
+    r = sesion.evaluar_desempeno(True, 18, 5, 3, nivel, frustracion=frustracion)
+    assert sesion.mensaje_animo(r) is None
+
+
 # --- pistas de errores y etapa de la consola ---
 
 @pytest.mark.parametrize("codigo, tipo", [
