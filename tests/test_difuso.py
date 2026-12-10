@@ -44,7 +44,8 @@ def test_extremos(entradas, esperado):
 
 
 def test_recortar_lleva_las_entradas_a_su_universo():
-    assert difuso.recortar(80, -1, 12) == (60.0, 0.0, 10.0)
+    assert difuso.recortar(80, -1, 12, 1.5) == (60.0, 0.0, 10.0, 1.0)
+    assert difuso.recortar(10, 4, 1) == (10.0, 4.0, 1.0, 0.0)   # sin cámara = frustración 0
     assert difuso.inferir(80, 20, 15)[0] == pytest.approx(difuso.inferir(60, 15, 10)[0])
 
 
@@ -69,3 +70,67 @@ def test_tabla_fuzzificacion_tiene_una_fila_por_termino():
     filas = difuso.tabla_fuzzificacion(10, 4, 1.5)
     assert len(filas) == 9
     assert {f["variable"] for f in filas} == {"tiempo", "errores", "ayudas"}
+
+
+def test_tabla_fuzzificacion_incluye_la_frustracion_si_se_midio():
+    filas = difuso.tabla_fuzzificacion(10, 4, 1.5, 0.3)
+    assert len(filas) == 12
+    assert {f["término"]: f["grado"] for f in filas if f["variable"] == "frustracion"} == (
+        pytest.approx({"baja": 0.667, "media": 0.333, "alta": 0.0}, abs=0.001))
+
+
+# --- frustración ---
+
+def test_son_41_reglas():
+    # 27 base + 4 de avanzado y 10 de intermedio partidas por el freno
+    assert len(difuso.REGLAS) == 27
+    assert len(difuso.reglas) == len(difuso.REGLAS_COMPLETAS) == 41
+    frenadas = [r for r in difuso.REGLAS_COMPLETAS if r[0].endswith("f")]
+    assert len(frenadas) == 14
+
+
+@pytest.mark.parametrize("valor", [0.0, 0.2, 0.33, 0.4, 0.47, 0.55, 0.9])
+def test_los_conjuntos_de_frustracion_suman_uno(valor):
+    assert sum(difuso.fuzzificar(difuso.frustracion, valor).values()) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("entradas", [(3, 0, 0), (10, 4, 1.5), (18, 5, 3), (2, 0, 8)])
+def test_frustracion_baja_da_lo_mismo_que_sin_camara(entradas):
+    # Cara relajada o concentrada (10-25 %) no cambia nada
+    sin_camara = difuso.inferir(*entradas)[0]
+    assert difuso.inferir(*entradas, 0.0)[0] == pytest.approx(sin_camara)
+    assert difuso.inferir(*entradas, 0.2)[0] == pytest.approx(sin_camara)
+
+
+def test_frustracion_media_frena_avanzado():
+    # Rápido, sin errores ni ayudas: sólo activa R1, que daría avanzado
+    assert difuso.inferir(3, 0, 0, 0.4)[1] == "intermedio"
+    activas = difuso.reglas_activadas(3, 0, 0, 0.4)
+    assert [r["regla"] for r in activas] == ["R1f"]
+    assert activas[0]["Y frustración es"] == "no baja"
+
+
+def test_frustracion_media_no_baja_intermedio():
+    assert difuso.inferir(18, 5, 3, 0.4)[0] == pytest.approx(5.0, abs=0.01)
+
+
+def test_frustracion_alta_baja_un_nivel():
+    assert difuso.inferir(3, 0, 0, 0.8)[1] == "intermedio"    # avanzado -> intermedio
+    assert difuso.inferir(18, 5, 3, 0.8)[1] == "novato"       # intermedio -> novato
+
+
+def test_frustracion_no_cambia_novato():
+    assert difuso.inferir(2, 0, 8, 0.9)[0] == pytest.approx(difuso.inferir(2, 0, 8)[0])
+
+
+@pytest.mark.parametrize("entradas", [
+    (3, 0, 0), (10, 4, 1.5), (18, 5, 3), (25, 7, 3), (40, 2, 0), (8, 9, 2), (30, 12, 5),
+])
+def test_la_frustracion_nunca_sube_el_nivel(entradas):
+    valores = [difuso.inferir(*entradas, f)[0] for f in (0, 0.25, 0.35, 0.45, 0.55, 0.8, 1)]
+    assert all(b <= a + 1e-6 for a, b in zip(valores, valores[1:]))
+
+
+def test_reglas_sin_frustracion_muestran_guion():
+    activas = difuso.reglas_activadas(2, 0, 8, 0.9)   # veto: R3 no depende de la frustración
+    assert all(r["Y frustración es"] == "—" for r in activas)

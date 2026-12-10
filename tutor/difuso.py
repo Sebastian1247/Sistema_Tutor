@@ -1,7 +1,8 @@
 """Sistema de inferencia difusa Mamdani que asigna el nivel del estudiante.
 
-Entradas: tiempo (minutos), errores y ayudas. Salida: nivel recomendado para
-el siguiente problema (novato, intermedio o avanzado).
+Entradas: tiempo (minutos), errores, ayudas y frustración (0 a 1, medida con
+la cámara en ``tutor.emociones``). Salida: nivel recomendado para el siguiente
+problema (novato, intermedio o avanzado).
 
 Operadores Mamdani: AND = mínimo, implicación = mínimo, agregación = máximo y
 defuzzificación por centroide.
@@ -21,6 +22,7 @@ from tutor import config
 tiempo = ctrl.Antecedent(np.linspace(0, config.TIEMPO_MAXIMO, 601), "tiempo")
 errores = ctrl.Antecedent(np.linspace(0, config.ERRORES_MAXIMOS, 151), "errores")
 ayudas = ctrl.Antecedent(np.linspace(0, config.AYUDAS_MAXIMAS, 101), "ayudas")
+frustracion = ctrl.Antecedent(np.linspace(0, 1, 101), "frustracion")
 nivel = ctrl.Consequent(np.linspace(0, 10, 1001), "nivel", defuzzify_method="centroid")
 
 tiempo["corto"] = fuzz.trapmf(tiempo.universe, [0, 0, 5, 12])
@@ -35,11 +37,19 @@ ayudas["pocas"] = fuzz.trapmf(ayudas.universe, [0, 0, 1, 2])
 ayudas["algunas"] = fuzz.trimf(ayudas.universe, [1, 3, 5])
 ayudas["muchas"] = fuzz.trapmf(ayudas.universe, [4, 6, 10, 10])
 
+# Calibrados con la cámara: cara relajada o concentrada 10-25 % negativa,
+# ceño fruncido o enojo 40-70 %. La frustración es el promedio del problema,
+# así que concentrarse sigue siendo "baja" y fruncir el ceño un buen rato
+# llega a "media" o "alta". Los tres conjuntos suman 1 en todo el universo.
+frustracion["baja"] = fuzz.trapmf(frustracion.universe, [0, 0, 0.25, 0.40])
+frustracion["media"] = fuzz.trimf(frustracion.universe, [0.25, 0.40, 0.55])
+frustracion["alta"] = fuzz.trapmf(frustracion.universe, [0.40, 0.55, 1, 1])
+
 nivel["novato"] = fuzz.trapmf(nivel.universe, [0, 0, 2, 4])
 nivel["intermedio"] = fuzz.trimf(nivel.universe, [3, 5, 7])
 nivel["avanzado"] = fuzz.trapmf(nivel.universe, [6, 8, 10, 10])
 
-# --- Base de reglas: 27 = 3 x 3 x 3 ---
+# --- Reglas base: 27 = 3 x 3 x 3 (tiempo, errores y ayudas) ---
 #
 # Cada entrada vale bueno = 2, regular = 1 o malo = 0, y el consecuente sale
 # de la suma: >= 5 avanzado, 3-4 intermedio, <= 2 novato.
@@ -78,26 +88,83 @@ REGLAS = [
     ("largo", "muchos",  "muchas",  "novato"),       # R27  0
 ]
 
-reglas = [
-    ctrl.Rule(tiempo[t] & errores[e] & ayudas[a], nivel[c], label=f"R{i}")
-    for i, (t, e, a, c) in enumerate(REGLAS, start=1)
-]
+# --- Freno por frustración: 27 + 14 = 41 reglas ---
+#
+# Un poco de frustración es parte de aprender, pero mucha bloquea al estudiante.
+# Por eso cada regla que da avanzado o intermedio se parte en dos:
+#   - frustración media: freno, avanzado pasa a intermedio (no se sube la presión);
+#   - frustración alta: además intermedio pasa a novato (recuperar la confianza).
+# La regla original conserva su nombre (R1) y la frenada lleva una "f" (R1f).
+# Se usa el NO difuso (1 - grado): como "baja" y "no baja" suman 1, la fuerza
+# de la regla original se reparte entre las dos sin perderse. La frustración
+# nunca sube el nivel; con frustración 0 el sistema da lo mismo que las 27
+# reglas solas (por ejemplo, cuando no hay cámara).
 
-# scikit-fuzzy usa por defecto los operadores Mamdani (mín, mín, máx).
+#  consecuente      ->  (frustración, nivel), (frustración, nivel frenado)
+FRENO = {
+    "avanzado": (("baja", "avanzado"), ("no baja", "intermedio")),
+    "intermedio": (("no alta", "intermedio"), ("alta", "novato")),
+}
+
+
+def _con_freno(reglas_base):
+    """Parte en dos cada regla con consecuente avanzado o intermedio (ver ``FRENO``).
+
+    Args:
+        reglas_base: Tabla de reglas ``(tiempo, errores, ayudas, nivel)``.
+
+    Returns:
+        Lista de tuplas ``(etiqueta, tiempo, errores, ayudas, frustración, nivel)``;
+        ``frustración`` es None en las reglas que no dependen de ella.
+    """
+    completas = []
+    for i, (t, e, a, c) in enumerate(reglas_base, start=1):
+        if c in FRENO:
+            (f1, c1), (f2, c2) = FRENO[c]
+            completas += [(f"R{i}", t, e, a, f1, c1), (f"R{i}f", t, e, a, f2, c2)]
+        else:
+            completas.append((f"R{i}", t, e, a, None, c))
+    return completas
+
+
+REGLAS_COMPLETAS = _con_freno(REGLAS)
+
+
+def _antecedente(t, e, a, f):
+    """Construye el antecedente (AND) de una regla; ``"no X"`` es el NO difuso de X."""
+    antecedente = tiempo[t] & errores[e] & ayudas[a]
+    if f is None:
+        return antecedente
+    termino = ~frustracion[f[3:]] if f.startswith("no ") else frustracion[f]
+    return antecedente & termino
+
+
+reglas = [ctrl.Rule(_antecedente(t, e, a, f), nivel[c], label=etiqueta)
+          for etiqueta, t, e, a, f, c in REGLAS_COMPLETAS]
+
+# scikit-fuzzy usa por defecto los operadores Mamdani (mín, mín, máx; NO = 1 - grado).
 sistema = ctrl.ControlSystem(reglas)
 
 
 # --- Funciones de uso ---
 
-def recortar(t, e, a):
+def recortar(t, e, a, f=None):
     """Recorta las entradas a su universo (por ejemplo, 80 min se evalúa como 60).
 
+    Args:
+        t: Tiempo en minutos.
+        e: Errores.
+        a: Ayudas.
+        f: Frustración de 0 a 1, o None si no hubo cámara (se evalúa como 0,
+            que no frena nada).
+
     Returns:
-        Tupla ``(tiempo, errores, ayudas)`` como ``float``.
+        Tupla ``(tiempo, errores, ayudas, frustración)`` como ``float``.
     """
     return (float(np.clip(t, 0, config.TIEMPO_MAXIMO)),
             float(np.clip(e, 0, config.ERRORES_MAXIMOS)),
-            float(np.clip(a, 0, config.AYUDAS_MAXIMAS)))
+            float(np.clip(a, 0, config.AYUDAS_MAXIMAS)),
+            0.0 if f is None else float(np.clip(f, 0, 1)))
 
 
 def fuzzificar(variable, valor):
@@ -114,24 +181,26 @@ def fuzzificar(variable, valor):
             for nombre, termino in variable.terms.items()}
 
 
-def inferir(t, e, a):
+def inferir(t, e, a, f=None):
     """Ejecuta la inferencia Mamdani completa.
 
     Args:
         t: Tiempo en minutos.
         e: Errores.
         a: Ayudas.
+        f: Frustración de 0 a 1, o None si no hubo cámara.
 
     Returns:
         Tupla ``(valor, etiqueta, simulacion)``: ``valor`` es la salida nítida
         (centroide), ``etiqueta`` el término de salida con mayor pertenencia en
         ese valor y ``simulacion`` la ``ControlSystemSimulation`` usada.
     """
-    t, e, a = recortar(t, e, a)
+    t, e, a, f = recortar(t, e, a, f)
     simulacion = ctrl.ControlSystemSimulation(sistema)
     simulacion.input["tiempo"] = t
     simulacion.input["errores"] = e
     simulacion.input["ayudas"] = a
+    simulacion.input["frustracion"] = f
     simulacion.compute()  # fuzzificación, reglas, implicación, agregación y centroide
 
     valor = simulacion.output["nivel"]
@@ -140,40 +209,65 @@ def inferir(t, e, a):
     return valor, etiqueta, simulacion
 
 
-def tabla_fuzzificacion(t, e, a):
-    """Regresa la fuzzificación de las tres entradas como filas de una tabla.
+def tabla_fuzzificacion(t, e, a, f=None):
+    """Regresa la fuzzificación de las entradas como filas de una tabla.
+
+    La frustración sólo aparece si se midió (``f`` no es None).
 
     Returns:
         Lista con una fila por término: ``variable``, ``valor``, ``término`` y ``grado``.
     """
-    t, e, a = recortar(t, e, a)
+    medida = f is not None
+    t, e, a, f = recortar(t, e, a, f)
+    entradas = [(tiempo, t), (errores, e), (ayudas, a)] + ([(frustracion, f)] if medida else [])
     filas = []
-    for variable, valor in [(tiempo, t), (errores, e), (ayudas, a)]:
+    for variable, valor in entradas:
         for termino, grado in fuzzificar(variable, valor).items():
             filas.append({"variable": variable.label, "valor": round(valor, 2),
                           "término": termino, "grado": round(grado, 3)})
     return filas
 
 
-def reglas_activadas(t, e, a):
+def grado_frustracion(condicion, grados):
+    """Grado de una condición de frustración: un término o su NO (``"no baja"``).
+
+    Args:
+        condicion: ``"baja"``, ``"alta"``, ``"no baja"``, etc.
+        grados: Resultado de ``fuzzificar(frustracion, valor)``.
+
+    Returns:
+        Grado entre 0 y 1; el NO difuso es ``1 - grado``.
+    """
+    if condicion.startswith("no "):
+        return 1 - grados[condicion[3:]]
+    return grados[condicion]
+
+
+def reglas_activadas(t, e, a, f=None):
     """Regresa las reglas con fuerza mayor que cero, de la más fuerte a la más débil.
 
     La fuerza de una regla es el mínimo de los grados de sus antecedentes (AND).
 
     Returns:
-        Lista de diccionarios con la regla, sus antecedentes, su consecuente y su fuerza.
+        Lista de diccionarios con la regla, sus antecedentes, su consecuente y su
+        fuerza. En las reglas que no dependen de la frustración, esa columna es "—".
     """
-    t, e, a = recortar(t, e, a)
+    t, e, a, f = recortar(t, e, a, f)
     gt, ge, ga = fuzzificar(tiempo, t), fuzzificar(errores, e), fuzzificar(ayudas, a)
+    gf = fuzzificar(frustracion, f)
     activas = []
-    for i, (rt, re, ra, consecuente) in enumerate(REGLAS, start=1):
-        fuerza = min(gt[rt], ge[re], ga[ra])
+    for etiqueta, rt, re, ra, rf, consecuente in REGLAS_COMPLETAS:
+        grados = [gt[rt], ge[re], ga[ra]]
+        if rf is not None:
+            grados.append(grado_frustracion(rf, gf))
+        fuerza = min(grados)
         if fuerza > 0:
             activas.append({
-                "regla": f"R{i}",
+                "regla": etiqueta,
                 "SI tiempo es": rt,
                 "Y errores son": re,
                 "Y ayudas son": ra,
+                "Y frustración es": rf or "—",
                 "ENTONCES nivel es": consecuente,
                 "fuerza": round(fuerza, 3),
             })
@@ -225,7 +319,7 @@ def zonas_puntaje():
     return {nombre: (puntaje(a), puntaje(b)) for nombre, (a, b) in zonas_nivel().items()}
 
 
-def figura_salida(t, e, a):
+def figura_salida(t, e, a, f=None):
     """Dibuja el conjunto agregado de la salida y el centroide.
 
     La interfaz recibe una figura de matplotlib y no necesita conocer scikit-fuzzy.
@@ -233,7 +327,7 @@ def figura_salida(t, e, a):
     Returns:
         ``matplotlib.figure.Figure``; quien la reciba debe cerrarla con ``plt.close``.
     """
-    _, _, simulacion = inferir(t, e, a)
+    _, _, simulacion = inferir(t, e, a, f)
     with warnings.catch_warnings():
         # scikit-fuzzy llama a fig.show(), que avisa cuando el backend no tiene ventanas.
         warnings.filterwarnings("ignore", message=".*non-interactive.*")

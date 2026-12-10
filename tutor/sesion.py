@@ -163,7 +163,7 @@ def pista_error(salida):
     return PISTAS_ERRORES.get(tipos[-1]) if tipos else None
 
 
-def evaluar_desempeno(resuelto, minutos, errores, ayudas, nivel_problema):
+def evaluar_desempeno(resuelto, minutos, errores, ayudas, nivel_problema, frustracion=None):
     """Decide el nivel del siguiente problema con la inferencia Mamdani.
 
     El nivel recomendado siempre sale de ``difuso.inferir``. Rendirse se evalúa
@@ -175,6 +175,8 @@ def evaluar_desempeno(resuelto, minutos, errores, ayudas, nivel_problema):
         errores: Errores contados durante el problema.
         ayudas: Preguntas que respondió el tutor.
         nivel_problema: Nivel del problema que se terminó.
+        frustracion: Frustración promedio medida con la cámara (0 a 1), o None
+            si no se usó la cámara.
 
     Returns:
         ``Resultado`` con las entradas usadas, la salida nítida, el nivel
@@ -186,18 +188,33 @@ def evaluar_desempeno(resuelto, minutos, errores, ayudas, nivel_problema):
         tiempo = config.TIEMPO_MAXIMO
         errores = max(errores, config.ERRORES_MAXIMOS)
 
-    valor, recomendado, _ = difuso.inferir(tiempo, errores, ayudas)
+    valor, recomendado, _ = difuso.inferir(tiempo, errores, ayudas, frustracion)
     return Resultado(
         resuelto=resuelto, tiempo=tiempo, errores=errores, ayudas=ayudas,
         valor=valor, recomendado=recomendado,
         siguiente=siguiente_nivel(nivel_problema, recomendado),
         puntaje=difuso.puntaje(valor),
+        frustracion=frustracion,
     )
 
 
 def _cantidad(n, singular, plural):
     """Regresa ``n`` con la palabra en singular o plural (``"1 ayuda"``, ``"2 ayudas"``)."""
     return f"{n} {singular if n == 1 else plural}"
+
+
+def _enumerar(partes):
+    """Une frases como en español: ``"a, b y c"``."""
+    return partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " y " + partes[-1]
+
+
+# Qué significa que la regla que más pesó sea una regla frenada (ver difuso.FRENO).
+FRASES_FRENO = {
+    "no baja": "Tu frustración frenó la subida: sin ella esta regla daría avanzado, pero "
+               "subir la presión a alguien frustrado suele bloquearlo.",
+    "alta": "Tu frustración fue alta, así que el nivel baja uno (sin ella esta regla daría "
+            "intermedio) para que recuperes la confianza con un problema más accesible.",
+}
 
 
 def explicar_resultado(resultado, nivel_problema):
@@ -213,12 +230,14 @@ def explicar_resultado(resultado, nivel_problema):
     Returns:
         Texto en Markdown para el banner de resultado.
     """
-    t, e, a = difuso.recortar(resultado.tiempo, resultado.errores, resultado.ayudas)
+    t, e, a, f = difuso.recortar(resultado.tiempo, resultado.errores, resultado.ayudas,
+                                 resultado.frustracion)
     # Término con mayor grado de pertenencia de cada entrada ("corto", "algunos"...).
     termino = {nombre: max(grados, key=grados.get) for nombre, grados in [
         ("tiempo", difuso.fuzzificar(difuso.tiempo, t)),
         ("errores", difuso.fuzzificar(difuso.errores, e)),
         ("ayudas", difuso.fuzzificar(difuso.ayudas, a)),
+        ("frustracion", difuso.fuzzificar(difuso.frustracion, f)),
     ]}
     errores = _cantidad(resultado.errores, "error", "errores")
     ayudas = _cantidad(resultado.ayudas, "ayuda", "ayudas")
@@ -234,17 +253,30 @@ def explicar_resultado(resultado, nivel_problema):
     else:
         frases.append(f"Te rendiste, así que se evaluó el peor caso: {resultado.tiempo:.0f} min "
                       f"y {errores}, con {ayudas} ({termino['ayudas']}).")
+    if resultado.frustracion is not None:
+        frases.append(f"Tu frustración promedio, medida con la cámara, fue de "
+                      f"{resultado.frustracion:.0%} ({termino['frustracion']}).")
 
-    activas = difuso.reglas_activadas(t, e, a)
+    activas = difuso.reglas_activadas(t, e, a, f)
     if activas:
         regla = activas[0]  # la de mayor fuerza
         titulo = "La única regla activa" if len(activas) == 1 else "La regla que más pesó"
-        frases.append(f"{titulo}: si el tiempo es {regla['SI tiempo es']}, los errores son "
-                      f"{regla['Y errores son']} y las ayudas son {regla['Y ayudas son']}, "
+        condiciones = [f"el tiempo es {regla['SI tiempo es']}",
+                       f"los errores son {regla['Y errores son']}",
+                       f"las ayudas son {regla['Y ayudas son']}"]
+        condicion_f = regla["Y frustración es"]
+        # Sin cámara la frustración vale 0 ("baja"): no se menciona porque no se midió.
+        if condicion_f != "—" and resultado.frustracion is not None:
+            condiciones.append(f"la frustración {condicion_f.replace('no ', 'no es ')}"
+                               if condicion_f.startswith("no ")
+                               else f"la frustración es {condicion_f}")
+        frases.append(f"{titulo}: si {_enumerar(condiciones)}, "
                       f"el nivel es {regla['ENTONCES nivel es']}.")
         if regla["Y ayudas son"] == "muchas":
             frases.append("Pediste muchas ayudas: eso indica que dependiste del tutor, "
                           "por eso se recomienda novato.")
+        if condicion_f in FRASES_FRENO:
+            frases.append(FRASES_FRENO[condicion_f])
     combinacion = ("Con esa regla" if len(activas) == 1
                    else f"Al combinar las {len(activas)} reglas activas")
     frases.append(f"{combinacion} el puntaje fue {resultado.puntaje:.1f} de 10, "

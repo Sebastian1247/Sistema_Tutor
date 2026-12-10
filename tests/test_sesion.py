@@ -113,7 +113,16 @@ def test_fila_del_historial():
     assert fila["resuelto"] == "sí"
     assert fila["tiempo (min)"] == 10.0
     assert set(fila) == {"problema", "nivel", "resuelto", "tiempo (min)", "errores", "ayudas",
-                         "puntaje (0-10)", "recomendado", "siguiente"}
+                         "frustración", "puntaje (0-10)", "recomendado", "siguiente"}
+    assert fila["frustración"] == "—"                  # sin cámara
+
+
+def test_la_frustracion_llega_a_la_inferencia():
+    r = sesion.evaluar_desempeno(True, 3, 0, 0, "intermedio", frustracion=0.8)
+    assert r.frustracion == 0.8
+    assert r.valor == difuso.inferir(3, 0, 0, 0.8)[0]
+    assert r.recomendado == "intermedio"               # sin frustración sería avanzado
+    assert r.fila_historial("Pares", "intermedio")["frustración"] == "80%"
 
 
 # --- la decisión SIEMPRE sale de la inferencia Mamdani ---
@@ -170,6 +179,26 @@ def test_explicacion_menciona_el_veto_por_muchas_ayudas():
     texto = sesion.explicar_resultado(r, "novato")
     assert texto.startswith("**Te mantienes en novato.**")
     assert "dependiste del tutor" in texto
+
+
+def test_explicacion_sin_camara_no_menciona_la_frustracion():
+    texto = sesion.explicar_resultado(sesion.evaluar_desempeno(True, 3, 0, 0, "novato"), "novato")
+    assert "frustración" not in texto
+
+
+def test_explicacion_con_frustracion_media():
+    r = sesion.evaluar_desempeno(True, 3, 0, 0, "intermedio", frustracion=0.4)
+    texto = sesion.explicar_resultado(r, "intermedio")
+    assert texto.startswith("**Te mantienes en intermedio.**")
+    assert "40% (media)" in texto
+    assert "la frustración no es baja" in texto and "frenó la subida" in texto
+
+
+def test_explicacion_con_frustracion_alta():
+    r = sesion.evaluar_desempeno(True, 18, 5, 3, "intermedio", frustracion=0.8)
+    texto = sesion.explicar_resultado(r, "intermedio")
+    assert texto.startswith("**Bajas a novato.**")
+    assert "80% (alta)" in texto and "recuperes la confianza" in texto
 
 
 # --- pistas de errores y etapa de la consola ---

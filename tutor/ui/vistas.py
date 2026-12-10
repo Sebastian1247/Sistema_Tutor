@@ -146,17 +146,22 @@ def resultado():
         with st.expander(":brain: Ver cómo se calculó tu nivel"):
             d1, d2 = st.columns([2, 3])
             with d1:
+                frustracion = ("sin cámara" if r.frustracion is None
+                               else f"{r.frustracion:.2f}")
                 st.markdown(f"**Entradas:** tiempo = {r.tiempo:.1f} min · "
-                            f"errores = {r.errores} · ayudas = {r.ayudas}")
+                            f"errores = {r.errores} · ayudas = {r.ayudas} · "
+                            f"frustración = {frustracion}")
                 st.markdown("**1. Fuzzificación** (grado de pertenencia de cada entrada)")
-                st.dataframe(difuso.tabla_fuzzificacion(r.tiempo, r.errores, r.ayudas),
+                st.dataframe(difuso.tabla_fuzzificacion(r.tiempo, r.errores, r.ayudas,
+                                                        r.frustracion),
                              hide_index=True)
             with d2:
-                figura = difuso.figura_salida(r.tiempo, r.errores, r.ayudas)
+                figura = difuso.figura_salida(r.tiempo, r.errores, r.ayudas, r.frustracion)
                 st.pyplot(figura)
                 plt.close(figura)
-            st.markdown("**2. Reglas activadas** (fuerza = mínimo de los antecedentes)")
-            st.dataframe(difuso.reglas_activadas(r.tiempo, r.errores, r.ayudas),
+            st.markdown("**2. Reglas activadas** (fuerza = mínimo de los antecedentes; "
+                        "\"no\" = 1 − grado)")
+            st.dataframe(difuso.reglas_activadas(r.tiempo, r.errores, r.ayudas, r.frustracion),
                          hide_index=True)
             st.markdown("**3 y 4. Agregación** (máximo de los conjuntos recortados) y "
                         f"**defuzzificación** por centroide = {r.valor:.2f}: ver la gráfica.")

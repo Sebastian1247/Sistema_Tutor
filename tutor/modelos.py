@@ -50,6 +50,8 @@ class Resultado:
         siguiente: Nivel del próximo problema (máximo un escalón de diferencia).
         puntaje: ``valor`` reescalado de 0 a 10 para mostrarlo al estudiante
             (ver ``difuso.puntaje``); no interviene en la decisión.
+        frustracion: Promedio de la probabilidad de emoción negativa (0 a 1)
+            medida con la cámara, o None si no se usó la cámara.
     """
 
     resuelto: bool
@@ -60,6 +62,7 @@ class Resultado:
     recomendado: str
     siguiente: str
     puntaje: float
+    frustracion: float | None = None
 
     def fila_historial(self, titulo, nivel):
         """Convierte el resultado en una fila de la tabla del historial.
@@ -78,6 +81,7 @@ class Resultado:
             "tiempo (min)": round(self.tiempo, 1),
             "errores": self.errores,
             "ayudas": self.ayudas,
+            "frustración": "—" if self.frustracion is None else f"{self.frustracion:.0%}",
             "puntaje (0-10)": round(self.puntaje, 1),
             "recomendado": self.recomendado,
             "siguiente": self.siguiente,
