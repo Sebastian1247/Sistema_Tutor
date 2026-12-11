@@ -12,7 +12,7 @@ Sistema tutor inteligente para practicar programación en Python. Ajusta la difi
 
 Proyecto de la materia *Introducción a la Inteligencia Artificial*, Maestría en Ciencias de la Computación.
 
-![Problema y editor](docs/img/captura_problema.png)
+![Problema, editor y cámara con la emoción detectada](docs/img/captura_problema.png)
 
 ## Contenido
 
@@ -175,6 +175,8 @@ Decisiones de diseño:
 | `frustracion` | 0–1 | baja `trap(0,0,0.25,0.40)`, media `tri(0.25,0.40,0.55)`, alta `trap(0.40,0.55,1,1)` |
 | `nivel` (salida) | 0–10 | novato `trap(0,0,2,4)`, intermedio `tri(3,5,7)`, avanzado `trap(6,8,10,10)` |
 
+<img src="docs/img/Figure_5.png" alt="Funciones de pertenencia de la frustración" width="48%">
+
 - **27 reglas base (3 × 3 × 3).** Cada entrada vale bueno = 2, regular = 1 o malo = 0. Si la suma es 5 o más, el consecuente es `avanzado`; si es 3 o 4, `intermedio`; si es 2 o menos, `novato`.
 - **Veto:** si las ayudas son `muchas`, el consecuente es `novato`.
 - **Freno por frustración: 41 reglas.** Las 14 reglas base que dan `avanzado` o `intermedio` se parten en dos. La frustración nunca sube el nivel:
@@ -265,5 +267,5 @@ El script escribe el detalle y las respuestas completas en `docs/evaluacion_tuto
 ## Autores
 
 - Sebastian Verdugo Bermudez — [Sebastian1247](https://github.com/Sebastian1247)<br>
-  Tecnologías de Programación, Maestría en Ciencias de la Computación (1er semestre)<br>
+  Introducción a la Inteligencia Artificial, Maestría en Ciencias de la Computación (1er semestre)<br>
   [Tecnológico Nacional de México, Campus Culiacán](https://www.culiacan.tecnm.mx/posgrados/maestria-en-ciencias-de-la-computacion/)
